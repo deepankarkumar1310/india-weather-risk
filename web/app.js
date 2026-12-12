@@ -42,6 +42,10 @@
   map.attributionControl.setPrefix(false);
   map.attributionControl.addAttribution('Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a>');
   map.zoomControl.setPosition("bottomright");
+  map.createPane("labels");
+  map.getPane("labels").style.zIndex = 450;
+  map.getPane("labels").style.pointerEvents = "none";
+  const labelLayer = L.layerGroup().addTo(map);
 
   function fitIndia() {
     const wide = window.innerWidth > 760;
@@ -83,7 +87,104 @@
       },
     }).addTo(map);
     fitIndia();
+    map.on("zoomend moveend", updateLabels);
+    updateLabels();
   }
+
+  // ---------- place labels ----------
+  // State names when zoomed out, district names (only those in view) when zoomed in.
+  let stateLabelPoints = null;
+  function stateLabels() {
+    if (stateLabelPoints) return stateLabelPoints;
+    const acc = {};
+    for (const f of state.geo.features) {
+      const p = f.properties;
+      if (!p.code || p.lat == null) continue;
+      const a = (acc[p.state] ||= { lat: 0, lon: 0, n: 0 });
+      a.lat += p.lat; a.lon += p.lon; a.n++;
+    }
+    stateLabelPoints = Object.entries(acc).map(([name, a]) => ({ name, lat: a.lat / a.n, lon: a.lon / a.n, n: a.n }));
+    return stateLabelPoints;
+  }
+
+  function label(lat, lon, text, cls) {
+    return L.marker([lat, lon], { pane: "labels", interactive: false, keyboard: false,
+      icon: L.divIcon({ className: "lbl " + cls, html: `<span>${esc(text)}</span>`, iconSize: null }) });
+  }
+
+  // Greedy placement: highest-priority labels first, skip any that would overlap one already placed.
+  function placeLabels(items) {
+    const boxes = [];
+    const pad = 3;
+    const size = map.getSize();
+    items.sort((a, b) => b.prio - a.prio);
+    for (const it of items) {
+      const pt = map.latLngToContainerPoint([it.lat, it.lon]);
+      const w = it.text.length * (it.cls ? 8.4 : 6.4) + 6, h = it.cls ? 16 : 14;
+      const box = { x1: pt.x - w / 2 - pad, x2: pt.x + w / 2 + pad, y1: pt.y - h / 2 - pad, y2: pt.y + h / 2 + pad };
+      if (box.x1 < 0 || box.y1 < 0 || box.x2 > size.x || box.y2 > size.y) continue;  // would be cut off
+      if (boxes.some((o) => box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1)) continue;
+      boxes.push(box);
+      labelLayer.addLayer(label(it.lat, it.lon, it.text, it.cls));
+    }
+  }
+
+  // Enclaves spread across other states: their averaged point would sit in the wrong place.
+  const SCATTERED = new Set(["Puducherry", "Daman & Diu"]);
+
+  function updateLabels() {
+    labelLayer.clearLayers();
+    const z = map.getZoom();
+    if (z < 6.25) {
+      placeLabels(stateLabels().filter((s) => !SCATTERED.has(s.name))
+        .map((s) => ({ lat: s.lat, lon: s.lon, text: s.name, cls: "st", prio: s.n })));
+      return;
+    }
+    const view = map.getBounds().pad(0.1);
+    const items = [];
+    for (const f of state.geo.features) {
+      const p = f.properties;
+      if (!p.code || p.lat == null || !view.contains([p.lat, p.lon])) continue;
+      const r = state.byCode[p.code];
+      const prio = p.code === state.selected ? Infinity : (r && r.population) || 0;
+      items.push({ lat: p.lat, lon: p.lon, text: p.name, cls: "", prio });
+    }
+    placeLabels(items);
+  }
+
+  // ---------- find my district ----------
+  function inRing(x, y, ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  }
+  function contains(geom, lon, lat) {
+    const polys = geom.type === "Polygon" ? [geom.coordinates] : geom.type === "MultiPolygon" ? geom.coordinates : [];
+    return polys.some(([outer, ...holes]) => inRing(lon, lat, outer) && !holes.some((h) => inRing(lon, lat, h)));
+  }
+  function note(text, warn) {
+    const n = $("note");
+    n.textContent = text || "";
+    n.hidden = !text;
+    n.classList.toggle("warn", !!warn);
+  }
+  let youMarker = null;
+  $("locate").onclick = () => {
+    if (!navigator.geolocation) return note("Your browser can't share its location.", true);
+    note("Finding your location…");
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const { latitude: lat, longitude: lon } = pos.coords;
+      const f = state.geo.features.find((x) => x.properties.code && contains(x.geometry, lon, lat));
+      if (youMarker) youMarker.remove();
+      youMarker = L.circleMarker([lat, lon], { radius: 7, weight: 3, color: "#4aa3df", fillColor: "#fff", fillOpacity: 1, className: "you" }).addTo(map);
+      if (f && state.byCode[f.properties.code]) { note(""); select(f.properties.code, true); }
+      else note("You seem to be outside the mapped districts of India.", true);
+    }, (err) => note(err.code === 1 ? "Location access was blocked. Allow it in your browser to use this." : "Couldn't get your location. Try again.", true),
+    { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 });
+  };
 
   // ---------- sidebar ----------
   function renderDays() {
@@ -113,10 +214,14 @@
       if (l === "High" || l === "Severe") exposed += r.population || 0;
     }
     const crore = exposed / 1e7;
+    const when = state.day ? "on " + fmtDate(state.day, { weekday: "long", day: "numeric", month: "short" }) : "in the next 7 days";
+    const quiet = counts.High + counts.Severe === 0;
     $("stats").innerHTML =
       [...LEVELS].reverse().map((l) =>
         `<div class="stat"><b>${counts[l]}</b><span><i class="dot" style="background:var(--${l.toLowerCase()})"></i>${l}</span></div>`).join("") +
-      `<div class="stat wide"><span>People in High/Severe districts</span><b>${crore >= 1 ? crore.toFixed(1) + " crore" : (exposed / 1e5).toFixed(1) + " lakh"}</b></div>`;
+      (quiet
+        ? `<div class="stat wide quiet"><span>✓ No major ${state.hazard === "overall" ? "weather" : HAZARD_LABEL[state.hazard].toLowerCase()} risk anywhere ${when}</span></div>`
+        : `<div class="stat wide"><span>People in High/Severe districts</span><b>${crore >= 1 ? crore.toFixed(1) + " crore" : (exposed / 1e5).toFixed(1) + " lakh"}</b></div>`);
   }
 
   function renderTop() {
@@ -205,6 +310,7 @@
     const r = state.byCode[code];
     renderDetail(r);
     restyle();
+    if (map.getZoom() >= 6.25) updateLabels();
     history.replaceState(null, "", "#d=" + code);
     if (fly) {
       state.layer.eachLayer((l) => { if (l.feature.properties.code === code) map.flyToBounds(l.getBounds(), { maxZoom: 7, duration: 0.6 }); });
@@ -221,18 +327,33 @@
 
   document.querySelectorAll(".seg button").forEach((b) => { b.onclick = () => { state.hazard = b.dataset.hazard; renderAll(); }; });
 
-  $("search").addEventListener("change", (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    const hit = Object.values(state.snap.districts).find((r) => `${r.name}, ${r.state}`.toLowerCase() === q)
-      || Object.values(state.snap.districts).find((r) => r.name.toLowerCase().startsWith(q.split(",")[0]));
-    if (hit) { select(hit.code, true); e.target.blur(); }
-  });
+  // Best match first: "Name, State" exactly, then exact name, then starts-with, then contains.
+  function findDistrict(query) {
+    const q = query.trim().toLowerCase();
+    if (!q) return null;
+    const rows = Object.values(state.snap.districts);
+    const name = (r) => r.name.toLowerCase();
+    return rows.find((r) => `${name(r)}, ${r.state.toLowerCase()}` === q)
+      || rows.find((r) => name(r) === q)
+      || rows.find((r) => name(r).startsWith(q))
+      || rows.find((r) => name(r).includes(q))
+      || null;
+  }
+  function runSearch(e) {
+    if (!e.target.value.trim()) return;
+    const hit = findDistrict(e.target.value);
+    if (hit) { note(""); select(hit.code, true); e.target.blur(); }
+    else note(`No district matches "${e.target.value.trim()}".`, true);
+  }
+  $("search").addEventListener("change", runSearch);
+  $("search").addEventListener("keydown", (e) => { if (e.key === "Enter") runSearch(e); });
 
   // ---------- boot ----------
   // The single-file build (scripts/build_standalone.py) embeds the data so it opens without a server.
   const embedded = window.EMBEDDED_DATA;
-  Promise.all(embedded ? [embedded.geo, embedded.snap] : [
-    fetch("data/districts.geojson").then((r) => { if (!r.ok) throw new Error("map"); return r.json(); }),
+  const toGeo = (g) => (g.type === "Topology" ? topojson.feature(g, g.objects.districts) : g);
+  Promise.all(embedded ? [toGeo(embedded.geo), embedded.snap] : [
+    fetch("data/districts.topojson").then((r) => { if (!r.ok) throw new Error("map"); return r.json(); }).then(toGeo),
     fetch("data/latest.json", { cache: "no-cache" }).then((r) => { if (!r.ok) throw new Error("forecast"); return r.json(); }),
   ]).then(([geo, snap]) => {
     state.geo = geo;

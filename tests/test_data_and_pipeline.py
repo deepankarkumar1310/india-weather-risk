@@ -37,3 +37,22 @@ def test_snapshot_shape(open_meteo_payload):
     r = snap["districts"][str(ds[0].code)]
     assert {"flood", "heat", "overall", "level", "drivers", "daily"} <= set(r)
     assert len(r["daily"]) == 7
+
+
+def test_district_names_are_clean_and_unique_within_state():
+    ds = load_districts()
+    states = {d.state for d in ds}
+    assert "Arunachal Pradesh" in states and "Arunanchal Pradesh" not in states
+    assert "Dadra & Nagar Haveli" in states and "Andaman & Nicobar Islands" in states
+    names = {d.name for d in ds}
+    assert {"North Delhi", "East Sikkim", "YSR Kadapa"} <= names
+    assert not names & {"North", "South", "East", "West", "Y.s.r."}
+    assert len({(d.name, d.state) for d in ds}) == len(ds)
+
+
+def test_topojson_matches_table():
+    topo = json.loads((DATA_DIR / "districts.topojson").read_text(encoding="utf-8"))
+    geoms = topo["objects"]["districts"]["geometries"]
+    codes = {g["properties"]["code"] for g in geoms} - {0}
+    assert codes == {d.code for d in load_districts()}
+    assert all("lat" in g["properties"] for g in geoms if g["properties"]["code"])

@@ -12,7 +12,11 @@ Run once (or whenever the source data changes):
 
 Outputs (committed to the repo, so the app never needs the raw data):
   data/districts.csv       one row per district: location + baseline + vulnerability
-  data/districts.geojson   simplified polygons for the map
+  data/districts.geojson   simplified polygons (used by the API and tests)
+
+Then make the compact map file the website loads (needs Node.js):
+
+    npx -p topojson-server@3.0.1 geo2topo -q 1e5 districts=data/districts.geojson > data/districts.topojson
 """
 from __future__ import annotations
 
@@ -29,6 +33,26 @@ from shapely.geometry import mapping, shape
 ROOT = Path(__file__).resolve().parents[1]
 SIMPLIFY_DEG = 0.02  # ~2 km; keeps the GeoJSON small while looking smooth at country zoom
 COORD_DECIMALS = 3
+
+
+# Spelling fixes for the 2011 source data.
+STATE_FIXES = {
+    "Arunanchal Pradesh": "Arunachal Pradesh",
+    "Andaman & Nicobar Island": "Andaman & Nicobar Islands",
+    "Dadara & Nagar Havelli": "Dadra & Nagar Haveli",
+}
+DISTRICT_FIXES = {"Y.s.r.": "YSR Kadapa"}
+DIRECTIONAL = {"North", "South", "East", "West", "Central", "North West", "North East", "South West"}
+
+
+def clean_names(name: str, state: str) -> tuple[str, str]:
+    """Fix known misspellings and make bare compass names unique ("North" -> "North Delhi")."""
+    name, state = name.strip(), state.strip()
+    state = STATE_FIXES.get(state, state)
+    name = DISTRICT_FIXES.get(name, name)
+    if name in DIRECTIONAL:
+        name = f"{name} {'Delhi' if state == 'NCT of Delhi' else state}"
+    return name, state
 
 
 def read_csv(path: Path) -> list[dict]:
@@ -65,8 +89,9 @@ def main() -> None:
     for sr in reader.iterShapeRecords():
         rec = sr.record.as_dict()
         code = int(rec["censuscode"])
+        name, state = clean_names(rec["DISTRICT"], rec["ST_NM"])
         if code == 0:  # area with no census data: drawn on the map, never forecast
-            features.append({"type": "Feature", "properties": {"code": 0, "name": "No data", "state": rec["ST_NM"].strip()},
+            features.append({"type": "Feature", "properties": {"code": 0, "name": "No data", "state": state},
                              "geometry": round_coords(mapping(shape(sr.shape.__geo_interface__).simplify(SIMPLIFY_DEG)))})
             continue
         geom = shape(sr.shape.__geo_interface__)
@@ -78,8 +103,8 @@ def main() -> None:
         rows.append(
             {
                 "code": code,
-                "name": rec["DISTRICT"].strip(),
-                "state": rec["ST_NM"].strip(),
+                "name": name,
+                "state": state,
                 "lat": round(point.y, 4),
                 "lon": round(point.x, 4),
                 "population": c.get("total_population", ""),
@@ -93,7 +118,7 @@ def main() -> None:
         features.append(
             {
                 "type": "Feature",
-                "properties": {"code": code, "name": rec["DISTRICT"].strip(), "state": rec["ST_NM"].strip()},
+                "properties": {"code": code, "name": name, "state": state, "lat": round(point.y, 3), "lon": round(point.x, 3)},
                 "geometry": round_coords(mapping(simple)),
             }
         )

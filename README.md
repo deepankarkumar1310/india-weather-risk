@@ -16,6 +16,7 @@ A live map that scores 7-day flood and heat risk for all 640 districts. It updat
 
 - **District-level risk map:** 640 districts coloured Low / Moderate / High / Severe. Switch between flood, heat and overall risk.
 - **Day by day:** see the peak over the next 7 days, or pick a single day.
+- **Find my district:** one tap uses your location to open your district. You can also search by name, and state and district names appear on the map as you zoom in.
 - **Explains every score:** click a district for a forecast chart and plain-language reasons, for example *"132 mm of rain on Tue 4 Nov (very heavy by IMD scale)"*.
 - **Accounts for local climate:** 100 mm of rain is routine in Mumbai but extreme in Jaisalmer. Scores compare the forecast with each district's own 30-year normal.
 - **Accounts for vulnerability:** the same storm hurts more where people are less able to cope. Scores are weighted by the NITI Aayog Climate Vulnerability Index.
@@ -100,7 +101,7 @@ Run the tests with `pytest`. They use a recorded API response, so they work offl
 ```
 app/        risk.py (scoring) · forecast.py (Open-Meteo client) · pipeline.py · main.py (FastAPI)
 web/        map UI: plain HTML/CSS/JS + Leaflet, no build step
-data/       districts.csv · districts.geojson · latest.json (refreshed by CI)
+data/       districts.csv · districts.topojson (map, 64% smaller than GeoJSON) · districts.geojson · latest.json (refreshed by CI)
 scripts/    refresh.py (daily job) · build_districts.py (one-off data prep)
 tests/      unit, pipeline and API tests
 ```

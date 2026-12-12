@@ -88,13 +88,27 @@ h1, h2, h3 { margin: 0; }
   border-radius: 7px; font: inherit; font-weight: 600; cursor: pointer;
 }
 .seg button[aria-selected="true"] { background: var(--accent); color: #111; }
-.days { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.days { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .days button {
-  flex: none; border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
   border-radius: 8px; padding: 5px 9px; font: inherit; font-size: 12px; cursor: pointer; line-height: 1.2;
 }
 .days button small { display: block; color: var(--muted); font-size: 10px; }
 .days button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.search { display: flex; gap: 6px; }
+.search .locate { width: 40px; height: auto; border-radius: 10px; }
+.note { margin: 0; font-size: 12px; color: var(--muted); }
+.note.warn { color: var(--severe); }
+.stat.quiet span { color: var(--text); }
+.lbl { pointer-events: none; }
+.lbl span {
+  position: absolute; transform: translate(-50%, -50%); white-space: nowrap;
+  font-size: 11px; font-weight: 600; color: var(--text); letter-spacing: 0.01em;
+  text-shadow: 0 0 3px var(--sea), 0 0 3px var(--sea), 0 0 6px var(--sea);
+}
+.lbl.st span { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.75; }
+.you { animation: pulse 2s ease-out infinite; }
+@keyframes pulse { 50% { stroke-opacity: 0.2; } }
 .search input {
   width: 100%; padding: 9px 12px; border-radius: 10px; font: inherit;
   border: 1px solid var(--border); background: var(--surface-2); color: var(--text);

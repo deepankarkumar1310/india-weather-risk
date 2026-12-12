@@ -4,7 +4,7 @@
 
 The file inlines the CSS, JS, district map and the current forecast
 (data/latest.json), so it is a snapshot: rebuild it to get a newer forecast.
-Leaflet still loads from cdnjs, so an internet connection is needed.
+Leaflet and topojson-client still load from CDNs, so an internet connection is needed.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def main() -> None:
     html = (WEB / "index.html").read_text(encoding="utf-8")
     css = (WEB / "style.css").read_text(encoding="utf-8")
     js = (WEB / "app.js").read_text(encoding="utf-8")
-    geo = (DATA / "districts.geojson").read_text(encoding="utf-8")
+    geo = (DATA / "districts.topojson").read_text(encoding="utf-8")
     snap = json.dumps(json.loads(snap_path.read_text(encoding="utf-8")), separators=(",", ":"), ensure_ascii=False)
 
     # Keep "</script>" inside JSON from closing the tag early.

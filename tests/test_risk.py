@@ -98,3 +98,27 @@ def test_empty_forecast_rejected():
 def test_drivers_use_readable_dates():
     r = score_district(_days([0, 0, 130, 0, 0, 0, 0], [30] * 7), 150, 1.0)
     assert r.drivers[0].startswith("130 mm of rain on Fri 3 Jul")
+
+
+def test_zero_risk_district_gets_no_reasons():
+    # Mumbai on 12 Dec: max exactly 35 C, cooler feels-like, high vulnerability -> score 0, nothing to explain.
+    days = [Day(date=f"2026-12-1{i}", rain_mm=0, tmax=35.0 if i == 6 else 33.0, tmin=22, feels_like=32) for i in range(7)]
+    r = score_district(days, 120, vuln_weight=0.9)
+    assert r.overall == 0
+    assert r.drivers == ["No significant rain or heat in the 7-day forecast"]
+
+
+def test_reasons_describe_the_peak_day():
+    # Ernakulam on 12 Dec: hottest on day 1 (35.5 C) but the humid peak is day 4 (feels like 40.9 C).
+    temps = [(35.5, 36.9), (35.3, 39.7), (35.4, 40.1), (35.0, 40.9), (35.3, 40.2), (35.4, 39.1), (35.0, 36.5)]
+    days = [Day(date=f"2026-12-{12 + i}", rain_mm=0, tmax=t, tmin=24, feels_like=f) for i, (t, f) in enumerate(temps)]
+    r = score_district(days, 200, vuln_weight=0.85)
+    assert r.peak_date == "2026-12-15"
+    assert r.drivers[0] == "Feels like 41 °C on Tue 15 Dec (humid, actual max 35.0 °C)"
+
+
+def test_vulnerability_note_only_when_risk_is_meaningful():
+    tiny = score_district(_days([0] * 7, [35.5] * 7), 150, 1.0)
+    assert tiny.level == "Low" and not any("vulnerability" in d for d in tiny.drivers)
+    big = score_district(_days([0] * 7, [46] * 7), 150, 1.0)
+    assert big.drivers[-1].startswith("High climate vulnerability")

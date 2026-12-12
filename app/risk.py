@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date as _date
 
-MODEL_VERSION = "1.0.0"
+MODEL_VERSION = "1.1.0"
 
 # IMD 24-hour rainfall categories (mm): heavy, very heavy, extremely heavy.
 RAIN_MODERATE = 15.6
@@ -178,31 +178,47 @@ def score_district(days: list[Day], normal_rx5day_mm: float | None, vuln_weight:
         overall=overall,
         level=level(overall),
         peak_date=peak["date"],
-        drivers=_explain(days, normal_rx5day_mm, vuln_weight),
+        drivers=_explain(days, daily, normal_rx5day_mm, vuln_weight),
         daily=daily,
     )
 
 
-def _explain(days: list[Day], normal_rx5day_mm: float | None, vuln_weight: float) -> list[str]:
-    """Plain-language reasons, most important first."""
-    out = []
-    wettest = max(days, key=lambda d: d.rain_mm)
-    if wettest.rain_mm >= RAIN_MODERATE:
-        out.append(f"{wettest.rain_mm:.0f} mm of rain on {pretty_date(wettest.date)} ({rain_category(wettest.rain_mm)} by IMD scale)")
-    wettest_5 = max(sum(d.rain_mm for d in days[max(0, i - 4): i + 1]) for i in range(len(days)))
-    if normal_rx5day_mm and wettest_5 >= 0.5 * normal_rx5day_mm:
-        out.append(f"{wettest_5:.0f} mm over 5 days = {wettest_5 / normal_rx5day_mm:.1f}x the district's usual wettest 5-day spell")
-    hottest = max(days, key=lambda d: d.tmax)
-    if hottest.tmax >= HEAT_WATCH:
-        feels = f", feels like {hottest.feels_like:.0f} °C" if hottest.feels_like is not None else ""
-        out.append(f"Up to {hottest.tmax:.1f} °C on {pretty_date(hottest.date)}{feels}")
-    hw_days = sum(1 for d in days if d.tmax >= HEAT_WAVE)
-    if hw_days >= 2:
-        out.append(f"{hw_days} days at or above the 40 °C heatwave mark")
+def _explain(days: list[Day], daily: list[dict], normal_rx5day_mm: float | None, vuln_weight: float) -> list[str]:
+    """Plain-language reasons, built from the days that actually drive each score."""
+    parts: list[tuple[float, list[str]]] = []
+
+    flood_i = max(range(len(daily)), key=lambda i: daily[i]["flood"])
+    if daily[flood_i]["flood"] > 0:
+        d = days[flood_i]
+        lines = []
+        if d.rain_mm >= RAIN_MODERATE:
+            lines.append(f"{d.rain_mm:.0f} mm of rain on {pretty_date(d.date)} ({rain_category(d.rain_mm)} by IMD scale)")
+        window = sum(x.rain_mm for x in days[max(0, flood_i - 4): flood_i + 1])
+        if normal_rx5day_mm and window >= 0.5 * normal_rx5day_mm:
+            lines.append(f"{window:.0f} mm over 5 days to {pretty_date(d.date)} = "
+                         f"{window / normal_rx5day_mm:.1f}x the district's usual wettest 5-day spell")
+        parts.append((daily[flood_i]["flood"], lines))
+
+    heat_i = max(range(len(daily)), key=lambda i: daily[i]["heat"])
+    if daily[heat_i]["heat"] > 0:
+        d = days[heat_i]
+        if d.feels_like is not None and d.feels_like - d.tmax >= 3:
+            line = f"Feels like {d.feels_like:.0f} °C on {pretty_date(d.date)} (humid, actual max {d.tmax:.1f} °C)"
+        else:
+            feels = f", feels like {d.feels_like:.0f} °C" if d.feels_like is not None else ""
+            line = f"{d.tmax:.1f} °C on {pretty_date(d.date)}{feels}"
+        lines = [line]
+        hw_days = sum(1 for x in days if x.tmax >= HEAT_WAVE)
+        if hw_days >= 2:
+            lines.append(f"{hw_days} days at or above the 40 °C heatwave mark")
+        parts.append((daily[heat_i]["heat"], lines))
+
+    out = [line for _, lines in sorted(parts, key=lambda p: -p[0]) for line in lines]
     if not out:
         return ["No significant rain or heat in the 7-day forecast"]
-    if vuln_weight >= 0.85:
-        out.append("High climate vulnerability (NITI Aayog index) amplifies impact")
-    elif vuln_weight <= 0.6:
-        out.append("Low climate vulnerability (NITI Aayog index) reduces impact")
+    if max(r["overall"] for r in daily) >= LEVELS[-2][0]:  # Moderate or above
+        if vuln_weight >= 0.85:
+            out.append("High climate vulnerability (NITI Aayog index) amplifies impact")
+        elif vuln_weight <= 0.6:
+            out.append("Low climate vulnerability (NITI Aayog index) reduces impact")
     return out

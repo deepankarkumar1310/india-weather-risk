@@ -30,7 +30,7 @@ jobs:
         run: |
           mkdir -p _site/data
           cp -r web/* _site/
-          cp data/districts.geojson _site/data/
+          cp data/districts.topojson _site/data/
           if [ -f data/latest.json ]; then cp data/latest.json _site/data/; else echo "No snapshot yet: run the 'Refresh forecast' workflow first"; exit 1; fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
