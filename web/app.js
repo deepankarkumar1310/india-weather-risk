@@ -361,6 +361,12 @@
     state.byCode = Object.fromEntries(Object.values(snap.districts).map((r) => [r.code, r]));
     const gen = new Date(snap.generated_at);
     $("updated").textContent = `Forecast updated ${gen.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${snap.district_count} districts`;
+    // Updates run twice a day; if the newest data is much older, a refresh failed. Say so instead of hiding it.
+    const ageHours = (Date.now() - gen.getTime()) / 36e5;
+    if (ageHours > 18) {
+      const age = ageHours < 48 ? `${Math.round(ageHours)} hours` : `${Math.round(ageHours / 24)} days`;
+      note(`⚠ This forecast is ${age} old. Recent updates didn't come through, so check IMD for the latest.`, true);
+    }
     $("district-list").innerHTML = Object.values(snap.districts)
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((r) => `<option value="${esc(r.name)}, ${esc(r.state)}">`).join("");

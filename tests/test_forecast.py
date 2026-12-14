@@ -48,3 +48,20 @@ def test_fetch_retries_on_server_error(open_meteo_payload, monkeypatch):
 
     out = fetch_forecasts([(19.0, 72.875)], client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert attempts["n"] == 3 and len(out) == 1
+
+
+def test_fetch_survives_a_slow_spell(open_meteo_payload, monkeypatch):
+    # Like the Dec 2026 failures: several connect timeouts in a row, then the API answers.
+    waits = []
+    monkeypatch.setattr("app.forecast.time.sleep", waits.append)
+    attempts = {"n": 0}
+
+    def handler(request):
+        attempts["n"] += 1
+        if attempts["n"] <= 5:
+            raise httpx.ConnectTimeout("handshake timed out", request=request)
+        return httpx.Response(200, json=open_meteo_payload[0])
+
+    out = fetch_forecasts([(19.0, 72.875)], client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert len(out) == 1 and attempts["n"] == 6
+    assert sum(waits[:5]) >= 120  # backed off for minutes, not seconds

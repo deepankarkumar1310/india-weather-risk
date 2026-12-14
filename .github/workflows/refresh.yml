@@ -16,6 +16,7 @@ permissions:
 jobs:
   refresh:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,7 +25,17 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - name: Fetch forecasts and score risk
-        run: python scripts/refresh.py
+        # Open-Meteo is occasionally unreachable for a few minutes: try 3 times, 5 minutes apart.
+        run: |
+          for attempt in 1 2 3; do
+            python scripts/refresh.py && exit 0
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::Attempt $attempt failed, retrying in 5 minutes"
+              sleep 300
+            fi
+          done
+          echo "::error::Forecast refresh failed 3 times; the site keeps the last good forecast"
+          exit 1
       - name: Commit snapshot
         run: |
           git config user.name "weather-bot"

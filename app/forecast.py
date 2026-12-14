@@ -60,11 +60,16 @@ def parse_location(payload: dict) -> list[Day]:
     return days
 
 
-def _get(client: httpx.Client, params: dict, retries: int = 4) -> list[dict]:
-    delay = 2.0
+TIMEOUT = httpx.Timeout(60.0, connect=20.0)
+
+
+def _get(client: httpx.Client, params: dict, retries: int = 6) -> list[dict]:
+    """GET with retries. The free API has occasional slow spells, so back off for
+    about 3 minutes in total (5, 10, 20, 40, 60, 60 s) before giving up."""
+    delay = 5.0
     for attempt in range(retries + 1):
         try:
-            r = client.get(API_URL, params=params, timeout=60)
+            r = client.get(API_URL, params=params, timeout=TIMEOUT)
             if r.status_code == 429 or r.status_code >= 500:
                 raise httpx.HTTPStatusError(f"HTTP {r.status_code}", request=r.request, response=r)
             r.raise_for_status()
@@ -74,7 +79,7 @@ def _get(client: httpx.Client, params: dict, retries: int = 4) -> list[dict]:
             if attempt == retries:
                 raise
             time.sleep(delay)
-            delay *= 2
+            delay = min(delay * 2, 60.0)
     raise RuntimeError("unreachable")
 
 
