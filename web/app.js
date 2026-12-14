@@ -97,13 +97,21 @@
   function stateLabels() {
     if (stateLabelPoints) return stateLabelPoints;
     const acc = {};
+    const grow = (a, c) => {
+      if (typeof c[0] === "number") {
+        a.w = Math.min(a.w, c[0]); a.e = Math.max(a.e, c[0]); a.s = Math.min(a.s, c[1]); a.n2 = Math.max(a.n2, c[1]);
+      } else for (const x of c) grow(a, x);
+    };
     for (const f of state.geo.features) {
       const p = f.properties;
       if (!p.code || p.lat == null) continue;
-      const a = (acc[p.state] ||= { lat: 0, lon: 0, n: 0 });
+      const a = (acc[p.state] ||= { lat: 0, lon: 0, n: 0, w: 180, e: -180, s: 90, n2: -90 });
       a.lat += p.lat; a.lon += p.lon; a.n++;
+      if (f.geometry) grow(a, f.geometry.coordinates);
     }
-    stateLabelPoints = Object.entries(acc).map(([name, a]) => ({ name, lat: a.lat / a.n, lon: a.lon / a.n, n: a.n }));
+    stateLabelPoints = Object.entries(acc).map(([name, a]) => ({
+      name, lat: a.lat / a.n, lon: a.lon / a.n, n: a.n, west: a.w, east: a.e, mid: (a.s + a.n2) / 2,
+    }));
     return stateLabelPoints;
   }
 
@@ -112,32 +120,108 @@
       icon: L.divIcon({ className: "lbl " + cls, html: `<span>${esc(text)}</span>`, iconSize: null }) });
   }
 
-  // Greedy placement: highest-priority labels first, skip any that would overlap one already placed.
+  // Text width in pixels, measured with the same font the labels use.
+  const measureCtx = document.createElement("canvas").getContext("2d");
+  const bodyFont = getComputedStyle(document.body).fontFamily;
+  function textWidth(text, cls) {
+    measureCtx.font = `600 ${cls ? 12 : 11}px ${bodyFont}`;
+    const t = cls ? text.toUpperCase() : text;
+    return measureCtx.measureText(t).width + (cls ? t.length * 0.96 : 0);  // letter-spacing 0.08em
+  }
+
+  // Greedy placement: highest-priority labels first. Each label may offer several texts
+  // (full name, then shorter forms) and is tried at the anchor and a few nearby spots;
+  // the first text and spot that overlaps nothing already placed wins, otherwise it's skipped.
   function placeLabels(items) {
     const boxes = [];
     const pad = 3;
     const size = map.getSize();
+    const fits = (b) => b.x1 >= 0 && b.y1 >= 0 && b.x2 <= size.x && b.y2 <= size.y &&
+      !boxes.some((o) => b.x1 < o.x2 && b.x2 > o.x1 && b.y1 < o.y2 && b.y2 > o.y1);
     items.sort((a, b) => b.prio - a.prio);
     for (const it of items) {
       const pt = map.latLngToContainerPoint([it.lat, it.lon]);
-      const w = it.text.length * (it.cls ? 8.4 : 6.4) + 6, h = it.cls ? 16 : 14;
-      const box = { x1: pt.x - w / 2 - pad, x2: pt.x + w / 2 + pad, y1: pt.y - h / 2 - pad, y2: pt.y + h / 2 + pad };
-      if (box.x1 < 0 || box.y1 < 0 || box.x2 > size.x || box.y2 > size.y) continue;  // would be cut off
-      if (boxes.some((o) => box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1)) continue;
-      boxes.push(box);
-      labelLayer.addLayer(label(it.lat, it.lon, it.text, it.cls));
+      const h = it.cls ? 16 : 14;
+      const texts = it.texts || [it.text];
+      // Nudges (in px) to try when the anchor itself is taken.
+      const shifts = it.cls ? [[0, 0], [0, -h], [0, h], [-18, 0], [18, 0]] : [[0, 0]];
+      let placed = null;
+      for (const [i, text] of texts.entries()) {
+        const w = textWidth(text, it.cls) + 6;
+        // A name much wider than its state would sprawl over the neighbours: use a shorter
+        // form instead (the last, shortest form is always allowed).
+        if (it.maxWidth && w > it.maxWidth && i < texts.length - 1) continue;
+        for (const [dx, dy] of shifts) {
+          const x = pt.x + dx, y = pt.y + dy;
+          const box = { x1: x - w / 2 - pad, x2: x + w / 2 + pad, y1: y - h / 2 - pad, y2: y + h / 2 + pad };
+          if (fits(box)) { placed = { box, text, x, y }; break; }
+        }
+        if (placed) break;
+      }
+      if (!placed) continue;
+      boxes.push(placed.box);
+      const ll = map.containerPointToLatLng([placed.x, placed.y]);
+      labelLayer.addLayer(label(ll.lat, ll.lng, placed.text, it.cls));
     }
   }
 
   // Enclaves spread across other states: their averaged point would sit in the wrong place.
   const SCATTERED = new Set(["Puducherry", "Daman & Diu"]);
+  // Shorter forms tried when the full state name has no room (last one: the usual two-letter code).
+  const STATE_SHORT = {
+    "NCT of Delhi": ["Delhi", "DL"],
+    "Andaman & Nicobar Islands": ["Andaman & Nicobar", "A&N"],
+    "Arunachal Pradesh": ["Arunachal", "AR"],
+    "Himachal Pradesh": ["Himachal", "HP"],
+    "Jammu & Kashmir": ["J&K"],
+    "West Bengal": ["W. Bengal", "WB"],
+    "Chhattisgarh": ["CG"],
+    "Uttarakhand": ["UK"],
+    "Meghalaya": ["ML"],
+    "Nagaland": ["NL"],
+    "Tripura": ["TR"],
+    "Manipur": ["MN"],
+    "Mizoram": ["MZ"],
+    "Sikkim": ["SK"],
+    "Kerala": ["KL"],
+    "Goa": ["GA"],
+    "Haryana": ["HR"],
+    "Punjab": ["PB"],
+    "Lakshadweep": ["LD"],
+    "Chandigarh": ["CH"],
+    "Dadra & Nagar Haveli": ["DNH"],
+    "Uttar Pradesh": ["UP"],
+    "Madhya Pradesh": ["MP"],
+    "Andhra Pradesh": ["AP"],
+    "Tamil Nadu": ["TN"],
+    "Jharkhand": ["JH"],
+    "Bihar": ["BR"],
+    "Rajasthan": ["RJ"],
+    "Gujarat": ["GJ"],
+    "Maharashtra": ["MH"],
+    "Karnataka": ["KA"],
+    "Odisha": ["OD"],
+    "Assam": ["AS"],
+  };
+  // Islands sit in open sea, so a long name there covers nothing.
+  const ISLANDS = new Set(["Andaman & Nicobar Islands", "Lakshadweep"]);
+  // Hand-picked label spots where the average of district centres crowds a neighbour.
+  const ANCHOR = { "Tamil Nadu": [10.9, 78.9], "West Bengal": [23.2, 88.2], Kerala: [9.9, 75.9] };
+  // Tiny territories go last so they never push out a state's name.
+  const MINOR = new Set(["Chandigarh", "Dadra & Nagar Haveli", "Lakshadweep"]);
 
   function updateLabels() {
     labelLayer.clearLayers();
     const z = map.getZoom();
     if (z < 6.25) {
-      placeLabels(stateLabels().filter((s) => !SCATTERED.has(s.name))
-        .map((s) => ({ lat: s.lat, lon: s.lon, text: s.name, cls: "st", prio: s.n })));
+      placeLabels(stateLabels().filter((s) => !SCATTERED.has(s.name)).map((s) => {
+        const short = STATE_SHORT[s.name] || [];
+        const full = s.name === "NCT of Delhi" ? [] : [s.name];
+        const span = map.latLngToContainerPoint([s.mid, s.east]).x - map.latLngToContainerPoint([s.mid, s.west]).x;
+        const [lat, lon] = ANCHOR[s.name] || [s.lat, s.lon];
+        return { lat, lon, texts: [...full, ...short], cls: "st",
+          prio: MINOR.has(s.name) ? -1 : s.n, maxWidth: ISLANDS.has(s.name) ? 0 : Math.max(span * 2, 60) };
+      }));
       return;
     }
     const view = map.getBounds().pad(0.1);
