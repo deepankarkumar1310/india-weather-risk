@@ -12,6 +12,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: write  # to start the "Deploy site" workflow
 
 jobs:
   refresh:
@@ -45,11 +46,9 @@ jobs:
           git commit -m "data: forecast refresh $(date -u +'%Y-%m-%d %H:%M') UTC"
           git pull --rebase origin main
           git push origin HEAD:main
-
-  deploy:
-    needs: refresh
-    uses: ./.github/workflows/pages.yml
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
+      # Deploy as its own run (pushes made with GITHUB_TOKEN don't trigger workflows), so a
+      # failed deploy can be re-run cleanly without repeating the refresh.
+      - name: Start site deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main

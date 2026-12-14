@@ -4,8 +4,10 @@ on:
   push:
     branches: [main]
     paths: ["web/**", "data/**", ".github/workflows/pages.yml"]
-  workflow_call:
-  workflow_dispatch:
+  workflow_dispatch:   # started by the refresh workflow after each forecast update
+  schedule:
+    - cron: "47 1 * * *"   # safety net, 90 min after each refresh, in case a deploy failed
+    - cron: "47 13 * * *"
 
 permissions:
   contents: read
