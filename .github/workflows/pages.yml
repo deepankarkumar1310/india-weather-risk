@@ -14,9 +14,11 @@ permissions:
   pages: write
   id-token: write
 
+# Queue deploys instead of cancelling one that is already running: cancelling mid-upload
+# made the newer run fail with "No artifacts named github-pages" (seen 14 Dec 2026).
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
