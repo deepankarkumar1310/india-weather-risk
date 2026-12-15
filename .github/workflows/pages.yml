@@ -14,8 +14,7 @@ permissions:
   pages: write
   id-token: write
 
-# Queue deploys instead of cancelling one that is already running: cancelling mid-upload
-# made the newer run fail with "No artifacts named github-pages" (seen 14 Dec 2026).
+# Queue deploys instead of cancelling one that is already running.
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -40,5 +39,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-      - id: deployment
+      # deploy-pages sometimes can't see an artifact uploaded seconds earlier ("No artifacts
+      # named github-pages were found"). Wait and try once more before failing the run.
+      - id: first_try
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+      - if: steps.first_try.outcome == 'failure'
+        run: sleep 45
+      - id: retry
+        if: steps.first_try.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+      - id: deployment
+        run: echo "page_url=${{ steps.first_try.outputs.page_url || steps.retry.outputs.page_url }}" >> "$GITHUB_OUTPUT"
